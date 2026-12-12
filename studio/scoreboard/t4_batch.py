@@ -8,7 +8,7 @@ import google.auth
 from google.auth.transport.requests import AuthorizedSession
 
 
-def submit(event):
+def submit(event, *, league=False):
     credentials, project = google.auth.default()
     region = os.environ.get('BATCH_REGION', 'us-central1')
     image = os.environ['OCR_WORKER_IMAGE']
@@ -24,11 +24,20 @@ def submit(event):
         'environment': {'variables': {'OCR_SOURCE': encoded, 'SCORESIGHT_DEVICE': 'cuda',
                                       'OCR_DATABASE_SECRET': f'projects/{project}/secrets/nhl-scoreboard-database-url/versions/1'}},
     }
+    if league:
+        del task['environment']['variables']['OCR_DATABASE_SECRET']
     policy = {'machineType': 'n1-standard-4', 'provisioningModel': os.environ.get('OCR_PROVISIONING_MODEL', 'STANDARD'),
               'accelerators': [{'type': 'nvidia-tesla-t4', 'count': 1}],
               'bootDisk': {'sizeGb': 50, 'type': 'pd-balanced'}}
+    # Remux the source on CPU. Its MP4 finalization queues the only GPU scan.
+    importing = league and source['name'].endswith('.flo.json')
+    if importing:
+        task['environment']['variables']['SCORESIGHT_DEVICE'] = 'cpu'
+        policy.pop('accelerators')
+        policy['machineType'] = 'e2-standard-2'
+        policy['bootDisk']['sizeGb'] = 80
     body = {'taskGroups': [{'taskCount': 1, 'taskSpec': task}],
-            'allocationPolicy': {'instances': [{'policy': policy, 'installGpuDrivers': True}],
+            'allocationPolicy': {'instances': [{'policy': policy, 'installGpuDrivers': not importing}],
                                  'network': {'networkInterfaces': [{'noExternalIpAddress': True,
                                      'network': f'projects/{project}/global/networks/default',
                                      'subnetwork': f'projects/{project}/regions/{region}/subnetworks/default'}]},
@@ -44,12 +53,12 @@ def submit(event):
 
 if __name__ == '__main__':
     from .service import process_event
-    credentials, _ = google.auth.default()
-    with AuthorizedSession(credentials) as session:
-        secret = os.environ['OCR_DATABASE_SECRET']
-        response = session.get(f'https://secretmanager.googleapis.com/v1/{secret}:access', timeout=20)
-        response.raise_for_status()
-        os.environ['NHL_DATABASE_URL'] = base64.b64decode(response.json()['payload']['data']).decode()
+    if secret := os.environ.get('OCR_DATABASE_SECRET'):
+        credentials, _ = google.auth.default()
+        with AuthorizedSession(credentials) as session:
+            response = session.get(f'https://secretmanager.googleapis.com/v1/{secret}:access', timeout=20)
+            response.raise_for_status()
+            os.environ['NHL_DATABASE_URL'] = base64.b64decode(response.json()['payload']['data']).decode()
     message, status = process_event(json.loads(os.environ['OCR_SOURCE']), dispatch=False)
     if status != 204:
         raise RuntimeError(str(message))

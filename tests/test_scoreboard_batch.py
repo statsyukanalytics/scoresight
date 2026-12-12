@@ -24,3 +24,17 @@ class T4SubmissionTests(unittest.TestCase):
         self.assertEqual(policy['accelerators'], [{'type': 'nvidia-tesla-t4', 'count': 1}])
         self.assertEqual(policy['provisioningModel'], 'STANDARD')
         post.return_value.raise_for_status.assert_not_called()
+
+    @patch.dict(os.environ, {'OCR_WORKER_ACCOUNT': 'worker@example.test', 'OCR_WORKER_IMAGE': 'test-image'})
+    @patch('studio.scoreboard.t4_batch.AuthorizedSession')
+    @patch('studio.scoreboard.t4_batch.google.auth.default', return_value=(object(), 'test-project'))
+    def test_league_import_uses_cpu_and_only_video_triggers_gpu(self, auth, session):
+        post = session.return_value.__enter__.return_value.post
+        for suffix, gpu in [('.mp4.flo.json', False), ('.mp4', True)]:
+            submit(dict(bucket='videos', name='scoreboard/sources/5100/g/film' + suffix, generation=1), league=True)
+            body = post.call_args.kwargs['json']
+            instance = body['allocationPolicy']['instances'][0]
+            self.assertEqual(instance['installGpuDrivers'], gpu)
+            self.assertEqual('accelerators' in instance['policy'], gpu)
+            env = body['taskGroups'][0]['taskSpec']['environment']['variables']
+            self.assertNotIn('OCR_DATABASE_SECRET', env)

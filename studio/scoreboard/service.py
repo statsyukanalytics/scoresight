@@ -1,4 +1,4 @@
-"""Authenticated Cloud Run/Eventarc receiver for finalized NHL clip uploads."""
+"""Authenticated Cloud Run/Eventarc receiver for finalized broadcast clip uploads."""
 import json
 import os
 from pathlib import Path
@@ -116,6 +116,7 @@ def process_event(event, *, dispatch):
             if (result.get('schema_version') == 2
                     and source.get('uri') == f'gs://{bucket_name}/{name}'
                     and str(source.get('generation')) == str(event['generation'])
+                    and result.get('league') == metadata.get('filmleague')
                     and str(result.get('nhl_game_id')) == metadata.get('nhlgameid')):
                 return '', 204
     profile = metadata.get('scoreboardprofile') or 'auto'
@@ -124,7 +125,11 @@ def process_event(event, *, dispatch):
         return {'error': 'Unknown scoreboard profile'}, 400
     game_id = int(metadata['nhlgameid'])
     # Source generation identifies the exact input, even if a name is reused.
-    prefix = f'scoreboard/v2-integrated/{game_id}/{event["generation"]}/{blob.name.rsplit("/", 1)[-1]}'
+    league = metadata.get('filmleague')
+    if league and (league not in ('ahl', 'ohl', 'whl', 'qmjhl') or not name.startswith('scoreboard/sources/5100/')):
+        return {'error': 'Invalid Game Center source'}, 400
+    namespace = f'{league}/' if league else ''
+    prefix = f'scoreboard/v2-integrated/{namespace}{game_id}/{event["generation"]}/{blob.name.rsplit("/", 1)[-1]}'
     complete = bucket.blob(prefix + '/nhl-timeline.json')
     if complete.exists():
         blob.metadata = {**metadata, 'nhltimeline': f'gs://{bucket_name}/{complete.name}'}
@@ -132,7 +137,11 @@ def process_event(event, *, dispatch):
         return '', 204
     if dispatch:
         from .t4_batch import submit
-        submit(event)
+        submit(event, league=bool(league))
+        return '', 204
+    if league and metadata.get('flovideoid') and name.endswith('.flo.json'):
+        from .flo import import_replay
+        import_replay(bucket, blob, metadata)
         return '', 204
     with tempfile.TemporaryDirectory() as tmp:
         print(json.dumps({'stage': 'download', 'nhl_game_id': game_id, 'source': name}), flush=True)
@@ -142,6 +151,10 @@ def process_event(event, *, dispatch):
         output = folder / 'output'
         command = [sys.executable, '-m', 'studio.scoreboard', '--video', str(video),
                    '--game', str(game_id), '--output', str(output)]
+        if league:
+            log = folder / 'events.json'
+            bucket.blob(name + '.events.json').download_to_filename(log)
+            command += ['--league', league, '--events', str(log)]
         if profile != 'auto':
             command += ['--config', str(profiles / (profile + '.json'))]
         env = os.environ.copy()
