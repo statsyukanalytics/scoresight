@@ -21,7 +21,7 @@ def submit(event, *, league=False):
         'lifecyclePolicies': [{'action': 'RETRY_TASK', 'actionCondition': {'exitCodes': [50001]}}],
         'runnables': [{'container': {'imageUri': image, 'entrypoint': 'python',
                                      'commands': ['-m', 'studio.scoreboard.t4_batch']}}],
-        'environment': {'variables': {'OCR_SOURCE': encoded, 'SCORESIGHT_DEVICE': 'cuda',
+        'environment': {'variables': {'OCR_SOURCE': encoded, 'SCORESIGHT_DEVICE': 'cuda', 'VIDEO_BUCKET': source['bucket'],
                                       'OCR_DATABASE_SECRET': f'projects/{project}/secrets/nhl-scoreboard-database-url/versions/1'}},
     }
     if league:

@@ -38,3 +38,4 @@ class T4SubmissionTests(unittest.TestCase):
             self.assertEqual('accelerators' in instance['policy'], gpu)
             env = body['taskGroups'][0]['taskSpec']['environment']['variables']
             self.assertNotIn('OCR_DATABASE_SECRET', env)
+            self.assertEqual(env['VIDEO_BUCKET'], 'videos')
