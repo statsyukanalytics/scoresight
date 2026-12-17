@@ -58,25 +58,21 @@ class SourceRoutingTests(unittest.TestCase):
         connection.__exit__.assert_called_once()
 
     @patch('studio.scoreboard.service.storage.Client')
-    def test_new_and_legacy_sources_use_exact_generation(self, storage):
+    def test_source_uses_exact_generation(self, storage):
         bucket = storage.return_value.bucket.return_value
         blob = bucket.blob.return_value
         blob.metadata = {'retriedby': 'nhl-clip', 'nhlgameid': '2026020292'}
         blob.name = 'game.mp4'
         blob.metageneration = 1
         blob.exists.return_value = True
-        for prefix in ('scoreboard/sources/5100/', 'videos/5100/'):
-            with self.subTest(prefix=prefix):
-                bucket.reset_mock()
-                blob.metadata = {'retriedby': 'nhl-clip', 'nhlgameid': '2026020292'}
-                response = self.client.post('/', json={
-                    'bucket': 'statsyuk-game-videos',
-                    'name': prefix + 'game.mp4', 'generation': '123',
-                })
-                self.assertEqual(response.status_code, 204)
-                self.assertEqual(bucket.blob.call_args_list[0].args, (prefix + 'game.mp4',))
-                self.assertEqual(bucket.blob.call_args_list[0].kwargs, {'generation': 123})
-                blob.patch.assert_called_with(if_metageneration_match=1)
+        response = self.client.post('/', json={
+            'bucket': 'statsyuk-game-videos',
+            'name': 'scoreboard/sources/5100/game.mp4', 'generation': '123',
+        })
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(bucket.blob.call_args_list[0].args, ('scoreboard/sources/5100/game.mp4',))
+        self.assertEqual(bucket.blob.call_args_list[0].kwargs, {'generation': 123})
+        blob.patch.assert_called_with(if_metageneration_match=1)
 
     @patch('studio.scoreboard.service.storage.Client')
     def test_results_and_other_buckets_do_not_trigger_ocr(self, storage):
@@ -84,6 +80,7 @@ class SourceRoutingTests(unittest.TestCase):
             ('statsyuk-game-videos', 'scoreboard/v2-auto/game/nhl-timeline.json'),
             ('other-bucket', 'scoreboard/sources/game.mp4'),
             ('statsyuk-game-videos', 'staging/game.mp4'),
+            ('statsyuk-game-videos', 'videos/5100/customer-game.mp4'),
         ):
             response = self.client.post('/', json={'bucket': bucket, 'name': name})
             self.assertEqual(response.status_code, 204)
@@ -94,7 +91,7 @@ class SourceRoutingTests(unittest.TestCase):
         blob = storage.return_value.bucket.return_value.blob.return_value
         blob.metadata = {}
         response = self.client.post('/', json={
-            'bucket': 'statsyuk-game-videos', 'name': 'videos/ordinary.mp4', 'generation': '123',
+            'bucket': 'statsyuk-game-videos', 'name': 'scoreboard/sources/ordinary.mp4', 'generation': '123',
         })
         self.assertEqual(response.status_code, 204)
         blob.download_to_filename.assert_not_called()
@@ -107,10 +104,10 @@ class SourceRoutingTests(unittest.TestCase):
         blob.exists.return_value = True
         blob.download_as_text.return_value = json.dumps({
             'schema_version': 2, 'nhl_game_id': 2026020287,
-            'source': {'uri': 'gs://statsyuk-game-videos/videos/game.mp4', 'generation': '123'},
+            'source': {'uri': 'gs://statsyuk-game-videos/scoreboard/sources/game.mp4', 'generation': '123'},
         })
         response = self.client.post('/', json={
-            'bucket': 'statsyuk-game-videos', 'name': 'videos/game.mp4', 'generation': '123',
+            'bucket': 'statsyuk-game-videos', 'name': 'scoreboard/sources/game.mp4', 'generation': '123',
         })
         self.assertEqual(response.status_code, 204)
         blob.patch.assert_not_called()

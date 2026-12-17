@@ -92,9 +92,9 @@ def process_event(event, *, dispatch):
     if not isinstance(event, dict) or event.get('bucket') != bucket_name:
         return '', 204
     name = event.get('name', '')
-    # New sources stay outside the tracking validator's videos/ prefix.
-    # Legacy sources remain supported for existing OCR jobs.
-    if not name.startswith(('scoreboard/sources/', 'videos/')):
+    # Every file saved to the bucket arrives here. Customer video is under videos/, which this
+    # account must never be able to open: it also reads replays from outside sites.
+    if not name.startswith('scoreboard/sources/'):
         return '', 204
     bucket = storage.Client().bucket(bucket_name)
     blob = bucket.blob(name, generation=int(event['generation']))
