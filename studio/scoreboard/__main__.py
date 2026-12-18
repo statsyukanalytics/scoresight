@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from .clock_repair import repair
 from .timeline import build_timeline
 from .nhl import load_bundle
 
@@ -30,12 +31,14 @@ def main():
     subprocess.run(command, check=True)
     with (args.output / 'observations.csv').open(newline='', encoding='utf8') as file:
         observations = list(csv.DictReader(file))
+    observations, repaired = repair(observations)
     summary = json.loads((args.output / 'summary.json').read_text(encoding='utf8'))
     if args.league:
         from .league import league_timeline
         result = league_timeline(observations, bundle, args.league, args.game, summary['duration_seconds'])
     else:
         result = build_timeline(observations, bundle, args.game, duration=summary['duration_seconds'])
+    result['clock_repair'] = repaired
     (args.output / 'nhl-timeline.json').write_text(json.dumps(result, indent=2, default=str), encoding='utf8')
 
 
