@@ -239,6 +239,14 @@ def generate_candidate_pairs(
     penalty_rects = [b.rect for b in boxes if b.kind == "penalty" and b.score >= 0.28]
     clocks = [b.rect for b in boxes if b.kind == "clock" and b.score >= 0.22]
     periods = [b.rect for b in boxes if b.kind == "period" and b.score >= 0.20]
+    # The detector can call the period box a penalty timer; the period reader rejects real timers.
+    periods += [
+        b.rect
+        for b in boxes
+        if b.kind == "penalty"
+        and b.score >= 0.20
+        and not any(iou(b.rect, p) > 0.70 for p in periods)
+    ]
 
     if dfine_detections:
         for d in dfine_detections:
@@ -296,8 +304,6 @@ def generate_candidate_pairs(
                 max(0, cx - px - pw, px - cx - cw), max(0, cy - py - ph, py - cy - ch)
             )
             if gap > 3.2 * max(ch, ph):
-                continue
-            if any(iou(p, pen) >= 0.35 for pen in penalty_rects):
                 continue
             if not any(iou(c, ec) > 0.82 and iou(p, ep) > 0.82 for ec, ep in pairs):
                 pairs.append((c, p))
@@ -426,6 +432,56 @@ def _probe_timestamps_parallel(
     with ThreadPoolExecutor(max_workers=workers) as pool:
         fetched = list(pool.map(fetch_one, timestamps_s))
     return [item for item in fetched if item is not None]
+
+
+def _profile_clusters(probed, ocr_reader, width, height, existing) -> list[dict]:
+    """Read the probe frames at every built-in broadcast layout; each layout that reads becomes a cluster."""
+    from .field_layouts import profile_layouts, profiles
+
+    pairs: list[tuple[tuple[int, int, int, int], tuple[int, int, int, int]]] = []
+    for prof in profiles():
+        if abs(prof["width"] / prof["height"] - width / height) > 0.02:
+            continue
+        sx, sy = width / prof["width"], height / prof["height"]
+        for pair in profile_layouts(prof):
+            c, p = (
+                (round(x * sx), round(y * sy), max(1, round(w * sx)), max(1, round(h * sy)))
+                for x, y, w, h in pair
+            )
+            if not any(iou(c, a) > 0.85 and iou(p, b) > 0.85 for a, b in pairs):
+                pairs.append((c, p))
+    if not pairs:
+        return []
+    crops = []
+    for _, frame in probed:
+        for (cx, cy, cw, ch), (px, py, pw, ph) in pairs:
+            crops.append(frame[cy : cy + ch, cx : cx + cw])
+            crops.append(
+                cv2.copyMakeBorder(
+                    frame[py : py + ph, px : px + pw], 3, 3, 4, 4, cv2.BORDER_REPLICATE
+                )
+            )
+    vals = ocr_reader.recognize(
+        crops, [CLOCK_CHARACTERS, PERIOD_CHARACTERS] * (len(pairs) * len(probed))
+    )
+    found = []
+    for i, (c, p) in enumerate(pairs):
+        hits = []
+        for f_idx in range(len(probed)):
+            k = 2 * (f_idx * len(pairs) + i)
+            (c_txt, cc), (p_txt, pc) = vals[k], vals[k + 1]
+            conf = min(cc or 0.0, pc or 0.0)
+            sec, per, ok = parse_reading(c_txt, p_txt, conf, 0.82)
+            if ok:
+                hits.append((c, p, float(sec), int(per), float(conf), 0.0, f_idx))
+        if hits and not any(
+            iou(c, cl["c_rep"]) > 0.80
+            and iou(p, cl["p_rep"]) > 0.80
+            and len(cl["hits"]) >= len(hits)
+            for cl in existing
+        ):
+            found.append({"c_rep": c, "p_rep": p, "hits": hits, "penalty_flags": 0})
+    return found
 
 
 def discover_layout_from_frames(
@@ -605,6 +661,8 @@ def discover_layout_from_frames(
     best_hits = max((len(c["hits"]) for c in clusters), default=0)
     if best_hits < 2 and dfine_detector is not None:
         run_pass(use_dfine=True)
+
+    clusters.extend(_profile_clusters(probed, ocr_reader, width, height, clusters))
 
     if not clusters:
         return None

@@ -222,6 +222,48 @@ class DedicatedScoreboardTests(unittest.TestCase):
         dx, dy, has_c = track_jitter_offset(np.zeros((60, 120, 3), np.uint8), None)
         self.assertFalse(has_c)
 
+    def test_period_box_called_a_penalty_timer_still_pairs_with_the_clock(self):
+        # Sportsnet's 1ST box under the clock, as the detector scored it on a real frame.
+        clock, period = (304, 47, 61, 30), (314, 77, 50, 24)
+        boxes = [
+            LayoutBox("penalty", period, 0.42),
+            LayoutBox("clock", clock, 0.41),
+            LayoutBox("period", period, 0.20),
+        ]
+        pairs, _ = generate_candidate_pairs(boxes, 1280, 720)
+        self.assertIn((clock, period), pairs)
+
+    def test_frame_by_frame_search_lets_go_of_a_spot_that_stops_reading(self):
+        from studio.scoreboard.extract import _DedicatedStreamAutoReader
+
+        graphic, board = (900, 600, 60, 30), (300, 50, 60, 30)
+        below = lambda c: (c[0] + 6, c[1] + 32, 48, 24)
+
+        def frame(spot):
+            f = np.zeros((720, 1280, 3), np.uint8)
+            for x, y, w, h in (spot, below(spot)):
+                f[y : y + h, x : x + w] = 200
+            return f
+
+        # A pre-game graphic reads like a clock for 5 frames, then only the board does.
+        frames = [frame(graphic)] * 5 + [frame(board)] * 60
+        det = Mock()
+        det.detect_many.side_effect = lambda fs, min_score: [
+            [LayoutBox("clock", s, 0.9), LayoutBox("period", below(s), 0.9)]
+            for s in (graphic if int(f[605, 905, 0]) else board for f in fs)
+        ]
+        ocr = Mock()
+        ocr.recognize.side_effect = lambda crops, roles: [
+            (("12:00", 0.99) if i % 2 == 0 else ("1ST", 0.99)) if crop.mean() > 100 else ("", 0.0)
+            for i, crop in enumerate(crops)
+        ]
+        reader = _DedicatedStreamAutoReader(det, ocr, 0.82)
+        out = []
+        for i in range(0, len(frames), 16):
+            out += reader.read_many(frames[i : i + 16])
+        self.assertEqual(out[0][1][0], graphic)
+        self.assertEqual(out[-1][1][0], board)
+
     def test_pure_onnx_default_models_run_dynamic_batches_without_pytorch(self):
         syn = BroadcastSynthesizer(seed=42)
         pair_samples = [syn.generate_ocr_pair(positive=(i % 2 == 0)) for i in range(17)]

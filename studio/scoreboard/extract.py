@@ -37,6 +37,10 @@ class _DedicatedStreamAutoReader:
         self.layout_seconds = 0.0
         self.ocr_seconds = 0.0
         self._locked_layouts = None
+        self._misses = 0
+
+    # 20 frames = 10 s at 2 Hz, the cadence the legacy reader searched again on.
+    MISSES_BEFORE_SEARCH = 20
 
     def read_many(self, frames: list[np.ndarray]):
         from .fast_layout import generate_candidate_pairs
@@ -47,12 +51,7 @@ class _DedicatedStreamAutoReader:
         h, w = frames[0].shape[:2]
         out = []
 
-        if self._locked_layouts is None:
-            t0 = time.perf_counter()
-            boxes_batch = self.fast_detector.detect_many(frames, min_score=0.22)
-            self.layout_seconds += time.perf_counter() - t0
-        else:
-            boxes_batch = [None] * len(frames)
+        boxes_batch: dict[int, list] = {}
 
         for idx, frame in enumerate(frames):
             if self._locked_layouts is not None:
@@ -68,8 +67,18 @@ class _DedicatedStreamAutoReader:
                 self.ocr_seconds += time.perf_counter() - t1
                 reading, fields = merge_readings(self._locked_layouts, vals, self.min_confidence)
                 out.append((reading, fields))
+                # A pre-game graphic can read like a clock: let go of a spot that stops reading.
+                self._misses = 0 if fields else self._misses + 1
+                if self._misses >= self.MISSES_BEFORE_SEARCH:
+                    self._locked_layouts = None
+                    self._misses = 0
                 continue
 
+            if idx not in boxes_batch:
+                t0 = time.perf_counter()
+                for offset, found in enumerate(self.fast_detector.detect_many(frames[idx:], min_score=0.22)):
+                    boxes_batch[idx + offset] = found
+                self.layout_seconds += time.perf_counter() - t0
             pairs, _ = generate_candidate_pairs(boxes_batch[idx] or [], w, h)
             if not pairs:
                 out.append((EMPTY, None))
@@ -99,6 +108,7 @@ class _DedicatedStreamAutoReader:
                         best_hit = (conf, (c_val, p_val), list(pair))
             if best_hit is not None:
                 self._locked_layouts = alternatives_for(best_hit[2], w, h)
+                self._misses = 0
                 out.append((best_hit[1], best_hit[2]))
             else:
                 out.append((EMPTY, None))
