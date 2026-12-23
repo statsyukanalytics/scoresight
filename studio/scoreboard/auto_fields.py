@@ -39,7 +39,10 @@ def choose_pair(candidates):
 
 
 class AutoReader:
-    def __init__(self, detector, recognizer):
+    def __init__(self, detector, recognizer, *, adaptive=False):
+        self.adaptive = adaptive
+        self.streak = 0
+        self.deferred = False
         self.detector = detector
         self.recognizer = recognizer
         self.fields = None
@@ -130,12 +133,18 @@ class AutoReader:
         return merge_readings(layouts, self._ocr(image, boxes, allowed))
 
     def read(self, image):
+        if self.adaptive and self.streak >= 19 and self.until_search == 1:
+            self.deferred = True
+            self.until_search = 19
+            self.streak = 0
         self.until_search -= 1
         known = self._known(image) if self.fields else (EMPTY, None)
         if self.until_search > 0:
             if known[1]:
                 self.fields = known[1]
             return known
+        self.streak = 0
+        self.deferred = False
         pair = self._search(image)
         self.until_search = 20 if pair or self.fields else 4
         if pair:
@@ -181,6 +190,10 @@ class AutoReader:
                 self.until_search -= 1
                 if result[1]:
                     self.fields = result[1]
+                if self.adaptive:
+                    self.streak = self.streak + 1 if result[1] else 0
+                    if self.deferred and not result[1]:
+                        self.until_search = min(self.until_search, count - offset)
                 results.append(result)
                 index += 1
             self.ocr_seconds += time.perf_counter() - start

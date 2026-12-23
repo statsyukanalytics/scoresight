@@ -7,4 +7,6 @@
 !studio/scoreboard/**
 studio/scoreboard/**/__pycache__/
 studio/scoreboard/ocr_models/ppocr/PP-OCR*/
-studio/scoreboard/models/
+studio/scoreboard/models/*
+!studio/scoreboard/models/dedicated/
+!studio/scoreboard/models/dedicated/**

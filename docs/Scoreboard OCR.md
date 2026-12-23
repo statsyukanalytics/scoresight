@@ -127,3 +127,67 @@ The private scoreboard-ocr Cloud Run service receives the existing finalized-obj
 Cloud Build configuration lives in deploy/scoreboard-batch/build.yaml. Supply a small build context containing tracked studio/scoreboard files and deploy/scoreboard-batch. The build produces worker and dispatcher images tagged by build ID. The dispatcher requires OCR_WORKER_IMAGE and OCR_WORKER_ACCOUNT. The worker reads the database credential directly from Secret Manager inside its process. Batch receives only the secret resource name. Look up the scoresight- job ID in the dispatcher logs, then use Batch task logs to inspect GPU progress or errors.
 
 Production deployment uses Cloud Build 3548298e-4085-4d77-a8a5-3213fd2141f8 and Cloud Run revision scoreboard-ocr-00011-mpm on the default private us-central1 subnet. The short GPU verification produced 26 accepted readings from 30 samples. The previous CPU revision was scoreboard-ocr-00007-9n7.
+
+## Local RTX comparison (2026-12-17)
+
+Run from the ScoreSight checkout with the GPU environment, downloaded model files, FFmpeg and ffprobe. Use fresh output directories. The worker keeps its existing defaults. The local experiments use ONNX Runtime GPU 1.21.1 and onnx 1.22.0. In PowerShell run
+
+```powershell
+$env:SCORESIGHT_DEVICE = 'cuda'
+$video = 'output/pit-ana-20261116-recovery/source.mp4'
+$window = @('--video', $video, '--ffmpeg', 'C:/ffmpeg/ffmpeg.exe', '--start-seconds', '344', '--seconds', '240')
+.venv-gpu/Scripts/python.exe -m studio.scoreboard.extract @window --output output/control
+.venv-gpu/Scripts/python.exe -m studio.scoreboard.extract @window --gather --prefetch --output output/filtered
+.venv-gpu/Scripts/python.exe scripts/compare_scoreboard_runs.py output/control output/filtered
+```
+
+- `--gather` keeps the full softmax denominator, then returns the blank and all classes that can decode as clock or period characters. Layout discovery keeps the original unrestricted reader. `--prefetch` buffers up to eight frames while OCR runs.
+- `--cache-crops` reuses exact pixels within a role. Changed batch sizes can change scores. `--adaptive` delays one layout search after 19 successful readings and can change crops. Compare geometry and confidence as well as the parsed timeline.
+- `--trt-cache output/trt-engines` includes gathering and uses FP16 on 320-wide inputs. Put the TensorRT 10.8.0.43 and CUDA runtime DLL directories on PATH. This checkout has the TensorRT libraries under `output/rtx-trt/tensorrt_libs` and CUDA DLLs under the installed `torch/lib` directory. Use a trusted local cache specific to this GPU and software stack. Measure build time separately from reuse. The RTX engine cannot be copied to a T4.
+- For the experimental clock reader, run `python scripts/benchmark_clock_student.py VIDEO SAVED_RESULT NEW_DIR --ffmpeg FFMPEG` with CUDA PyTorch 2.5.1. Use an existing complete auto scan at the original resolution. Pass the resulting trusted local TorchScript file with `--experimental-clock NEW_DIR/clock.pt`. It covers whole-second regulation clocks only. It delegates low scores, minutes zero and twenty, period reads and discovery to PP-OCR. It cannot reliably reject unrelated images. Keep its output out of published timelines.
+- The student uses accepted clock crops with at least 0.99 teacher confidence after 650 seconds for training and before 600 seconds for evaluation. Pittsburgh–Anaheim supplied 8,526 training and 503 evaluation crops. All 503 matched the teacher. This measures agreement on one layout and excludes unreadable frames. Check other broadcasts, stoppages, tenths and missing overlays against human labels before rollout.
+
+Compare extractor `wall_seconds` within the same video window. It includes the recognizer and any engine build, and excludes Python startup, ffprobe, layout model loading, upload and alignment. The comparison script checks timestamps and counts changes to CSV rows, layouts and parsed values separately.
+
+## Multi-game clock benchmark (2026-12-17)
+
+Run `scripts/multiclock.py` from this checkout with the local CUDA environment described above and an NVDEC-enabled FFmpeg. This offline experiment uses 1280×720 H.264 recordings with a 90 kHz time base. It expects a known clock and period rectangle for each feed. Check the feed on screen before reusing a profile. A game can have multiple broadcasts. Its teams alone do not identify the layout.
+
+Use a fresh output folder and the same source files for all stages. Each command takes `--directory DIR --output OUT --ffmpeg FFMPEG`. Supply `--pittsburgh PATH` if the local Pittsburgh–Anaheim replay is elsewhere.
+
+1. Run `baseline col-tor fla-cbj det-stl min-mtl pit-ana njd-wpg nsh-lak wsh-ott`. This saves the sampled pairs, timestamps and fixed PP-OCR reads. The two samples per second use the same FFmpeg selection as the extractor.
+2. Run `train`. The five training games are explicit in `GAMES`. The model sees clock and period as separate grayscale channels. A positive example needs a whole second from 1:00 through 19:59, regulation period, clock confidence at least 0.98 and period confidence at least 0.90. Other frames train the rejection output. The trained file has a different interface from the earlier single-game model.
+3. Run `scan GAME` and `scan GAME --retry` separately for each of `njd-wpg`, `nsh-lak` and `wsh-ott`. A student proposal needs all six confidence scores at or above 0.9999. Treat the score as a selection rule, not a measured probability of correctness. The first scan only falls back on uncertain pairs. The revised scan keeps the entire PP-OCR batch when any pair is uncertain and gives accepted PP-OCR reads priority. It retries a weak but parseable period beside a high-confidence clock using four padded crops. Confident retries must agree with the original period. `--verify-all` is a separate shadow run.
+4. Run `evaluate njd-wpg nsh-lak wsh-ott` for model agreement and `audit njd-wpg nsh-lak wsh-ott` for 12 short automatic-layout windows per game. The automatic reader starts cold in each window. It can miss clocks a continuous scan would remember. Raw clock time, registration and publication are separate work. Scan timers include model loading, decoding, OCR, timestamp checks and saving the predictions, excluding Python and module startup. The fixed preprocessing timer excludes model loading and writing its dataset.
+5. To compare the revised run, save independently reviewed samples as `GAME-visual.csv` and `GAME-extra.csv` under OUT with headers `index,pts,clock,seconds,period`. Use zero-based sample indexes and -1 in both numeric fields when no clock and period are readable. Run `python scripts/compare_multiclock.py OUT njd-wpg nsh-lak wsh-ott`. Keep the first set used to diagnose misses separate from fresh checks. A match to PP-OCR is agreement with a model, not a human label.
+
+The scan outputs are experimental. They do not write game metadata or production timelines.
+
+## Dedicated pure-ONNX T4 production engine (2026-12-17)
+
+`studio.scoreboard.extract` (and `studio.scoreboard`, `studio.scoreboard.service`, `studio.scoreboard.t4_batch`) now defaults to `--engine dedicated` (`SCORESIGHT_ENGINE=dedicated`), replacing frame-by-frame D-FINE-S + PP-OCRv6 Small with bundled pure-ONNX dedicated hockey models (`studio/scoreboard/models/dedicated/{scoreboard_layout.onnx, scoreboard_ocr.onnx, manifest.json}`, 10.5 MB total, SHA-256 verified at load and Docker build time). No PyTorch runtime is imported or installed in the production worker container.
+
+- **Engine selection:**
+  - `--engine dedicated` (default, `SCORESIGHT_ENGINE=dedicated`): pure ONNX `FastLayoutDetector` (`ScoreboardLayoutNet`, 0.62M parameters) + `DedicatedScoreboardOcr` (`ScoreboardOcrNet`, 2.0M parameters), 0% PP-OCR, 0% D-FINE.
+  - `--engine hybrid` (`SCORESIGHT_ENGINE=hybrid`): dedicated ONNX primary with selective PP-OCRv6 Small fallback on uncertain pairs.
+  - `--engine legacy` (`SCORESIGHT_ENGINE=legacy`): original D-FINE-S + PP-OCRv6 Small pipeline.
+- **T4 (`n1-standard-4`, 4 vCPUs + 1 NVIDIA T4) runtime optimizations:**
+  - `t4_batch.py`, `scoreboard-gpu.Dockerfile`, and `deploy/scoreboard-batch/Dockerfile` set `NVIDIA_DRIVER_CAPABILITIES=compute,utility,video` so Cloud Batch exposes `libnvcuvid.so.1` for hardware NVDEC cropping (`h264_cuvid` / `hevc_cuvid -crop`). `select_video_decode_command` probes hardware crop in `<100 ms` and falls back cleanly to `-hwaccel cuda` or 4-thread CPU decode (`-threads 4`) on HLS streams or CPU workers.
+  - Early layout discovery (`discover_video_layout`) runs 4-thread parallel two-stage keyframe probing (`~1.7–2.5 s` cold start) with batched candidate OCR and outward-padded period margin refinement.
+  - Per-frame ROI tracking (`build_edge_profile` + `track_jitter_offset`) uses clock/period peak-to-peak contrast pre-screening plus separable 1D horizontal/vertical edge correlation (`<0.004 ms/frame`).
+  - `create_t4_session` (`studio/scoreboard/runtime.py`) disables ORT intra-op busy-spinning (`session.intra_op.allow_spinning=0`) so 4-vCPU workers do not starve FFmpeg, pins `cudnn_conv_algo_search=HEURISTIC`, and buckets partial CUDA batches to `{1, 8, 16, 32, 64}` while accumulating full 64-active-frame batches across blank frames.
+- **Training hygiene:** Trained strictly on the 5 training games (`col-tor`, `fla-cbj`, `det-stl`, `min-mtl`, `pit-ana`), `ocr_eval` dev splits, and procedural multi-font synthetic scorebugs (`studio/scoreboard/synthetic_broadcast.py`). Held-out games (`njd-wpg`, `nsh-lak`, `wsh-ott`, and `min-wsh` Monumental) and all `*-visual.csv` / `*-extra.csv` human review sets remain strictly excluded from training.
+- **Default pure-ONNX CLI (`python -m studio.scoreboard.extract --video ... --output ...`, `SCORESIGHT_DEVICE=cuda`) held-out full-game benchmarks (0% PP-OCR, 0% PyTorch):**
+  - `wsh-ott` (unseen Washington Monumental layout, 13,222 samples): **205.78 s** wall time (`2.41 s` discovery, `14.58 s` ONNX GPU OCR), **10,286 / 10,287 (99.99%)** agreement vs `--retry` (**0 conflicts**), **80 / 80 (100.0%)** on human review (`64/64` visible, `16/16` blank, `0` FP).
+  - `njd-wpg` (TSN layout with 4 standard/power-play variants, 13,744 samples): **217.80 s** wall time (`2.53 s` discovery, `29.85 s` ONNX GPU OCR across 53,995 pairs), **9,489 / 9,493 (99.96%)** agreement vs `--retry` (**0 conflicts**), **80 / 80 (100.0%)** on human review (`54/54` visible, `26/26` blank, `0` FP).
+  - Additional PyTorch `.pt` held-out benchmarks (`scripts/benchmark_dedicated_scoreboard.py`): `nsh-lak` (ESPN+) 262.78 s (`98.16%` vs `--retry`, `0` conflicts, `49/50` visible human review, `0` FP); `min-wsh` (9th unseen Monumental broadcast) 177.49 s (`0.795/0.793` clock/period IoU).
+
+Run locally:
+
+```powershell
+$env:SCORESIGHT_DEVICE = 'cuda'
+.venv-gpu\Scripts\python.exe -m studio.scoreboard.extract --video game.mp4 --ffmpeg C:/ffmpeg/ffmpeg.exe --output output/run
+.venv-gpu\Scripts\python.exe scripts/export_dedicated_onnx.py --layout-pt output/multiclock/scoreboard_layout.pt --ocr-pt output/multiclock/scoreboard_ocr.pt --out-dir studio/scoreboard/models/dedicated
+.venv-gpu\Scripts\python.exe scripts/train_scoreboard_models.py --directory "F:\Statsyuk\NHL Goal Tracking Dataset\Full NHL Games - YouTube Playlist" --ffmpeg C:/ffmpeg/ffmpeg.exe --output output/multiclock
+.venv-gpu\Scripts\python.exe scripts/benchmark_dedicated_scoreboard.py eval-npz njd-wpg nsh-lak wsh-ott --output output/multiclock
+```

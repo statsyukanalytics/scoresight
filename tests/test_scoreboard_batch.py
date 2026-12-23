@@ -25,7 +25,8 @@ class T4SubmissionTests(unittest.TestCase):
         self.assertEqual(policy['provisioningModel'], 'STANDARD')
         post.return_value.raise_for_status.assert_not_called()
 
-    @patch.dict(os.environ, {'OCR_WORKER_ACCOUNT': 'worker@example.test', 'OCR_WORKER_IMAGE': 'test-image'})
+    @patch.dict(os.environ, {'OCR_WORKER_ACCOUNT': 'worker@example.test', 'OCR_WORKER_IMAGE': 'test-image',
+                             'VIDEO_BUCKET': 'statsyuk-nhl-scans'})
     @patch('studio.scoreboard.t4_batch.AuthorizedSession')
     @patch('studio.scoreboard.t4_batch.google.auth.default', return_value=(object(), 'test-project'))
     def test_league_import_uses_cpu_and_only_video_triggers_gpu(self, auth, session):
@@ -38,4 +39,9 @@ class T4SubmissionTests(unittest.TestCase):
             self.assertEqual('accelerators' in instance['policy'], gpu)
             env = body['taskGroups'][0]['taskSpec']['environment']['variables']
             self.assertNotIn('OCR_DATABASE_SECRET', env)
+            self.assertEqual(env['SCORESIGHT_ENGINE'], 'dedicated')
             self.assertEqual(env['VIDEO_BUCKET'], 'videos')
+            if gpu:
+                self.assertEqual(env['NVIDIA_DRIVER_CAPABILITIES'], 'compute,utility,video')
+            else:
+                self.assertNotIn('NVIDIA_DRIVER_CAPABILITIES', env)

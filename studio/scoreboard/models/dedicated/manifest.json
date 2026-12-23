@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "layout_model": {
+    "filename": "scoreboard_layout.onnx",
+    "sha256": "54fedc16017237cb7a1023fd2bdb3997dc78f78d6fef6792005a42b7bb68b937",
+    "size_bytes": 2479920,
+    "max_abs_diff_vs_pytorch": 0.018536
+  },
+  "ocr_model": {
+    "filename": "scoreboard_ocr.onnx",
+    "sha256": "1e9fb907240e15c911c45d77f28d0e73d339498a9f7759054887512954fd068c",
+    "size_bytes": 8067097,
+    "max_abs_diff_vs_pytorch": 0.003762,
+    "fp32_ms_batch64_rtx4060": 18.529,
+    "calibration": {
+      "temp_valid": 1.375,
+      "temp_period_cls": 1.3062,
+      "temp_ctc": 1.2375,
+      "calibrated_val_bce": 0.00339
+    }
+  },
+  "thresholds": {
+    "accept_conf": 0.82,
+    "valid_prob": 0.88,
+    "blank_valid_max": 0.05,
+    "blank_cls_min": 0.93
+  },
+  "fp16_experiment": {
+    "fp16_exported": true,
+    "fp32_ms_batch64": 18.529,
+    "fp16_ms_batch64": 16.747,
+    "fp16_max_logit_diff": 0.026,
+    "fp16_bytes": 4072147
+  }
+}

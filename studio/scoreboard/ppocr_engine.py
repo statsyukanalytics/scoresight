@@ -347,6 +347,7 @@ class Recognizer:
         # set once the load finished, whether it worked or not
         self._done = threading.Event()
         self._lock = threading.Lock()
+        self._filtered = False
         self._session = None
         self._input_name = None
         self._characters: list[str] = []
@@ -531,7 +532,9 @@ class Recognizer:
                     [resize_normalize(images[i], image_height, width) for i in chunk]
                 )
                 [output] = session.run(None, {input_name: batch})
-                probs = as_probabilities(np.asarray(output, dtype=np.float32))
+                probs = np.asarray(output, dtype=np.float32)
+                if not self._filtered:
+                    probs = as_probabilities(probs)
                 if probs.shape[-1] != len(characters):
                     raise RuntimeError(
                         f"{probs.shape[-1]} classes for {len(characters)} characters"

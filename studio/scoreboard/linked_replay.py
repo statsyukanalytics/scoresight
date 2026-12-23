@@ -17,12 +17,19 @@ def resolve_replay(video_id, progressive=False):
     return info["url"], info.get("http_headers", {}), float(info["duration"])
 
 
-def ocr_source(video_id):
+def ocr_source_info(video_id):
     info = _resolve(video_id, False)
-    options = ffmpeg_headers(info.get("http_headers", {}))
-    if info.get("protocol", "").startswith("m3u8"):
+    http_headers = dict(info.get("http_headers", {}))
+    options = ffmpeg_headers(http_headers)
+    protocol = info.get("protocol", "")
+    if protocol.startswith("m3u8"):
         options += ["-http_persistent", "1", "-http_multiple", "1"]
-    return info["url"], options
+    return info["url"], options, http_headers, protocol
+
+
+def ocr_source(video_id):
+    url, options, _, _ = ocr_source_info(video_id)
+    return url, options
 
 
 def ffmpeg_headers(headers):

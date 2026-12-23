@@ -47,5 +47,7 @@ htmlcov/
 # Statsyuk headless worker model downloads
 studio/scoreboard/ocr_models/ppocr/PP-OCR*/
 
-# Pinned automatic layout detector
-studio/scoreboard/models/
+# Pinned automatic layout detector (keep bundled dedicated ONNX models tracked)
+studio/scoreboard/models/*
+!studio/scoreboard/models/dedicated/
+!studio/scoreboard/models/dedicated/**
