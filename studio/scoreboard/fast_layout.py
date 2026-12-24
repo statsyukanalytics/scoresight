@@ -456,12 +456,9 @@ def _profile_clusters(probed, ocr_reader, width, height, existing) -> list[dict]
     crops = []
     for _, frame in probed:
         for (cx, cy, cw, ch), (px, py, pw, ph) in pairs:
+            # No border: the scan reads these patches bare, and some only read with one.
             crops.append(frame[cy : cy + ch, cx : cx + cw])
-            crops.append(
-                cv2.copyMakeBorder(
-                    frame[py : py + ph, px : px + pw], 3, 3, 4, 4, cv2.BORDER_REPLICATE
-                )
-            )
+            crops.append(frame[py : py + ph, px : px + pw])
     vals = ocr_reader.recognize(
         crops, [CLOCK_CHARACTERS, PERIOD_CHARACTERS] * (len(pairs) * len(probed))
     )
@@ -501,12 +498,13 @@ def _contested(best: dict, clusters: list[dict]) -> bool:
     )
 
 
-def _drop_misreading_boxes(clusters: list[dict], probed) -> dict:
-    """The top cluster, after a built-in layout replaces any box on the same clock caught misreading.
+def _settle_same_clock(clusters: list[dict], probed) -> dict:
+    """The top cluster, after a built-in layout replaces the boxes on the same clock it makes useless.
 
-    A detected box can take in the edge beside the clock and read 7:44 as 17:44. Those wrong times
-    score higher, but they make the clock go up inside a period. Without that evidence both stay:
-    a built-in layout can fit one period's lettering and miss the others.
+    Where two kept boxes disagree the scan reads nothing, so a second box must earn its place. A
+    detected box can take in the edge beside the clock and read 7:44 as 17:44. It goes if it makes the
+    clock go up inside a period, or if it reads fewer frames and none the built-in layout misses.
+    Otherwise both stay: a built-in layout can fit one period's lettering and miss the others.
     """
     best = clusters[0]
     same = [cl for cl in clusters if iou(cl["c_rep"], best["c_rep"]) >= 0.40]
@@ -517,18 +515,23 @@ def _drop_misreading_boxes(clusters: list[dict], probed) -> dict:
     )
     if builtin is None:
         return best
-    rises = _clock_rises(builtin, probed)
-    misread = [
-        cl
-        for cl in same
-        if _clock_rises(cl, probed) > rises and len(cl["hits"]) <= len(builtin["hits"])
+
+    def frames(cl):
+        return {h[6] for h in cl["hits"]}
+
+    def is_useless(cl):
+        if cl is builtin or len(cl["hits"]) > len(builtin["hits"]):
+            return False
+        worse = _clock_rises(cl, probed) - _clock_rises(builtin, probed)
+        return worse > 0 or (worse == 0 and frames(cl) < frames(builtin))
+
+    useless = [cl for cl in same if is_useless(cl)]
+    if any(best is cl for cl in useless):
+        best = builtin
+    clusters[:] = [best] + [
+        cl for cl in clusters if cl is not best and not any(cl is other for other in useless)
     ]
-    if not misread:
-        return best
-    clusters[:] = [builtin] + [
-        cl for cl in clusters if cl is not builtin and not any(cl is other for other in misread)
-    ]
-    return builtin
+    return best
 
 
 def discover_layout_from_frames(
@@ -732,7 +735,7 @@ def discover_layout_from_frames(
         )
 
     clusters.sort(key=cluster_score, reverse=True)
-    best = _drop_misreading_boxes(clusters, probed)
+    best = _settle_same_clock(clusters, probed)
     contested = _contested(best, clusters)
     if cluster_score(best) <= 0:
         return None

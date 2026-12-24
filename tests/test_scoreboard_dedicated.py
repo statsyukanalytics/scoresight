@@ -223,7 +223,7 @@ class DedicatedScoreboardTests(unittest.TestCase):
         self.assertFalse(has_c)
 
     def test_builtin_layout_beats_a_wide_box_that_reads_a_false_leading_one(self):
-        from studio.scoreboard.fast_layout import _drop_misreading_boxes
+        from studio.scoreboard.fast_layout import _settle_same_clock
 
         def cluster(clock, seconds, builtin=False):
             hits = [(clock, (620, 32, 48, 19), float(s), 1, 0.95, 0.0, i) for i, s in enumerate(seconds)]
@@ -234,12 +234,22 @@ class DedicatedScoreboardTests(unittest.TestCase):
         # 12:45, 10:32, then 7:39 and 4:57 read as 17:39 and 14:57.
         misread = cluster(wide, [765, 632, 1059, 897])
         clusters = [misread, cluster(tight, [765, 632, 459, 297], builtin=True)]
-        self.assertEqual(_drop_misreading_boxes(clusters, probed)["c_rep"], tight)
+        self.assertEqual(_settle_same_clock(clusters, probed)["c_rep"], tight)
         self.assertEqual([cl["c_rep"] for cl in clusters], [tight])
+        # A wide box not caught misreading still goes when it reads nothing the built-in one misses.
+        some = cluster(wide, [765, 632])
+        clusters = [cluster(tight, [765, 632, 459, 297], builtin=True), some]
+        _settle_same_clock(clusters, probed)
+        self.assertEqual([cl["c_rep"] for cl in clusters], [tight])
+        # It stays when it reads frames the built-in one can't, as on Vegas's board.
+        clusters = [cluster(wide, [765, 632, 459]), cluster(tight, [765, 632, 459, 297], builtin=True)]
+        clusters[1]["hits"] = clusters[1]["hits"][2:]
+        self.assertEqual(_settle_same_clock(clusters, probed)["c_rep"], wide)
+        self.assertEqual(len(clusters), 2)
         # A built-in box that cuts the 1 off 12:45 and 10:32 must not win.
         right = cluster(wide, [765, 632, 459, 297])
         clipped = cluster(tight, [165, 32, 459, 297], builtin=True)
-        self.assertEqual(_drop_misreading_boxes([right, clipped], probed)["c_rep"], wide)
+        self.assertEqual(_settle_same_clock([right, clipped], probed)["c_rep"], wide)
 
     def test_period_box_called_a_penalty_timer_still_pairs_with_the_clock(self):
         # Sportsnet's 1ST box under the clock, as the detector scored it on a real frame.
