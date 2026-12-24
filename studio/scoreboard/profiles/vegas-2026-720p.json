@@ -1,0 +1,19 @@
+{
+  "name": "vegas-2026-720p",
+  "width": 1280,
+  "height": 720,
+  "clock": [
+    35,
+    48,
+    63,
+    30
+  ],
+  "period": [
+    44,
+    79,
+    51,
+    33
+  ],
+  "sample_hz": 2,
+  "min_confidence": 0.9
+}

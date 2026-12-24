@@ -241,6 +241,9 @@ class DedicatedScoreboardTests(unittest.TestCase):
         clusters = [cluster(tight, [765, 632, 459, 297], builtin=True), some]
         _settle_same_clock(clusters, probed)
         self.assertEqual([cl["c_rep"] for cl in clusters], [tight])
+        clusters = [cluster(wide, [765, 632, 459, 297]), cluster(tight, [765, 632, 459, 297], builtin=True)]
+        self.assertEqual(_settle_same_clock(clusters, probed)["c_rep"], tight)
+        self.assertEqual(len(clusters), 1)
         # It stays when it reads frames the built-in one can't, as on Vegas's board.
         clusters = [cluster(wide, [765, 632, 459]), cluster(tight, [765, 632, 459, 297], builtin=True)]
         clusters[1]["hits"] = clusters[1]["hits"][2:]

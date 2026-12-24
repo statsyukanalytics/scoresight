@@ -475,7 +475,7 @@ def _profile_clusters(probed, ocr_reader, width, height, existing) -> list[dict]
         if hits and not any(
             iou(c, cl["c_rep"]) > 0.80
             and iou(p, cl["p_rep"]) > 0.80
-            and len(cl["hits"]) >= len(hits)
+            and len(cl["hits"]) > len(hits)
             for cl in existing
         ):
             found.append({"c_rep": c, "p_rep": p, "hits": hits, "penalty_flags": 0, "builtin": True})
@@ -503,8 +503,8 @@ def _settle_same_clock(clusters: list[dict], probed) -> dict:
 
     Where two kept boxes disagree the scan reads nothing, so a second box must earn its place. A
     detected box can take in the edge beside the clock and read 7:44 as 17:44. It goes if it makes the
-    clock go up inside a period, or if it reads fewer frames and none the built-in layout misses.
-    Otherwise both stay: a built-in layout can fit one period's lettering and miss the others.
+    clock go up inside a period, or if it adds nothing to what the built-in layout reads. Otherwise
+    both stay: a built-in layout can fit one period's lettering and miss the others.
     """
     best = clusters[0]
     same = [cl for cl in clusters if iou(cl["c_rep"], best["c_rep"]) >= 0.40]
@@ -516,14 +516,17 @@ def _settle_same_clock(clusters: list[dict], probed) -> dict:
     if builtin is None:
         return best
 
-    def frames(cl):
-        return {h[6] for h in cl["hits"]}
+    def reads(cl):
+        return {h[6]: (h[2], h[3]) for h in cl["hits"]}
+
+    known = reads(builtin)
 
     def is_useless(cl):
         if cl is builtin or len(cl["hits"]) > len(builtin["hits"]):
             return False
         worse = _clock_rises(cl, probed) - _clock_rises(builtin, probed)
-        return worse > 0 or (worse == 0 and frames(cl) < frames(builtin))
+        seen = reads(cl)
+        return worse > 0 or (worse == 0 and (seen == known or seen.keys() < known.keys()))
 
     useless = [cl for cl in same if is_useless(cl)]
     if any(best is cl for cl in useless):
