@@ -351,6 +351,7 @@ class DiscoveredLayout:
     discovery_seconds: float
     probe_frames: int
     supporting_hits: int
+    contested: bool = False  # another box on the same clock read it differently
     reference_patch: ReferenceEdgeProfile | np.ndarray | None = field(
         default=None, repr=False
     )
@@ -490,11 +491,22 @@ def _clock_rises(cluster: dict, probed) -> int:
     return sum(b[1] < a[1] or (b[1] == a[1] and b[2] > a[2]) for a, b in zip(reads, reads[1:]))
 
 
-def _prefer_builtin(clusters: list[dict], probed) -> dict:
-    """The top cluster, or the built-in layout on the same clock when that one reads it better.
+def _contested(best: dict, clusters: list[dict]) -> bool:
+    times = {h[6]: (h[2], h[3]) for h in best["hits"]}
+    return any(
+        times.get(h[6], (h[2], h[3])) != (h[2], h[3])
+        for cl in clusters
+        if cl is not best and iou(cl["c_rep"], best["c_rep"]) >= 0.40
+        for h in cl["hits"]
+    )
+
+
+def _drop_misreading_boxes(clusters: list[dict], probed) -> dict:
+    """The top cluster, after a built-in layout replaces any box on the same clock caught misreading.
 
     A detected box can take in the edge beside the clock and read 7:44 as 17:44. Those wrong times
-    score higher, so a calibrated box replaces the detected ones instead of competing with them.
+    score higher, but they make the clock go up inside a period. Without that evidence both stay:
+    a built-in layout can fit one period's lettering and miss the others.
     """
     best = clusters[0]
     same = [cl for cl in clusters if iou(cl["c_rep"], best["c_rep"]) >= 0.40]
@@ -503,17 +515,19 @@ def _prefer_builtin(clusters: list[dict], probed) -> dict:
         key=lambda cl: (len(cl["hits"]), -_clock_rises(cl, probed)),
         default=None,
     )
-    found = [cl for cl in same if not cl.get("builtin")]
-    if builtin is None or any(len(cl["hits"]) > len(builtin["hits"]) for cl in found):
+    if builtin is None:
         return best
-    for cl in found:
-        rises, builtin_rises = _clock_rises(cl, probed), _clock_rises(builtin, probed)
-        times = {h[6]: (h[2], h[3]) for h in cl["hits"]}
-        shared = [times[h[6]] == (h[2], h[3]) for h in builtin["hits"] if h[6] in times]
-        agree = 2 * sum(shared) >= len(shared)
-        if builtin_rises > rises or (builtin_rises == rises and not agree):
-            return best
-    clusters[:] = [builtin] + [cl for cl in clusters if not any(cl is other for other in same)]
+    rises = _clock_rises(builtin, probed)
+    misread = [
+        cl
+        for cl in same
+        if _clock_rises(cl, probed) > rises and len(cl["hits"]) <= len(builtin["hits"])
+    ]
+    if not misread:
+        return best
+    clusters[:] = [builtin] + [
+        cl for cl in clusters if cl is not builtin and not any(cl is other for other in misread)
+    ]
     return builtin
 
 
@@ -718,7 +732,8 @@ def discover_layout_from_frames(
         )
 
     clusters.sort(key=cluster_score, reverse=True)
-    best = _prefer_builtin(clusters, probed)
+    best = _drop_misreading_boxes(clusters, probed)
+    contested = _contested(best, clusters)
     if cluster_score(best) <= 0:
         return None
 
@@ -805,6 +820,7 @@ def discover_layout_from_frames(
         discovery_seconds=time.perf_counter() - t0,
         probe_frames=len(probed),
         supporting_hits=len(best["hits"]),
+        contested=contested,
         reference_patch=ref_profile,
     )
 
@@ -878,7 +894,7 @@ def discover_video_layout(
     found = discover_layout_from_frames(
         probed, ocr_reader, fast_detector=fast_detector, dfine_detector=None
     )
-    if found is not None and found.supporting_hits >= 4:
+    if found is not None and found.supporting_hits >= 4 and not found.contested:
         found.discovery_seconds = time.perf_counter() - t0
         return found
 

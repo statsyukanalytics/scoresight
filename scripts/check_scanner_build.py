@@ -5,7 +5,7 @@
     python scripts/check_scanner_build.py --live                 # score the results on the site now
 
 Results go to scoreboard/test-runs/, never to a game. Clock readings in known_games.json were read off
-the video by eye. Uses your gcloud login; six T4 jobs, about 15 minutes.
+the video by eye. Uses your gcloud login; one T4 job a game, about 15 minutes.
 """
 import argparse
 import json
@@ -104,7 +104,7 @@ def scan(image, name, games):
     state, told = {}, None
     while len([s for s in state.values() if s in ("SUCCEEDED", "FAILED")]) < len(jobs):
         time.sleep(20)
-        with ThreadPoolExecutor(6) as pool:
+        with ThreadPoolExecutor(12) as pool:
             found = pool.map(lambda n: gcloud("batch", "jobs", "describe", n, *SCOPE, "--format=value(status.state)", check=False), jobs.values())
         state = dict(zip(jobs, found))
         line = ", ".join(f"{list(state.values()).count(s)} {s.lower()}" for s in sorted(set(state.values())) if s)
@@ -129,7 +129,7 @@ def main():
         parser.error("Give an image tag, or --live on its own")
     games = json.loads(Path(__file__).with_name("known_games.json").read_text())
     if args.live:
-        with ThreadPoolExecutor(6) as pool:
+        with ThreadPoolExecutor(12) as pool:
             folders = dict(zip((g["id"] for g in games), pool.map(live_folder, games)))
     else:
         digest = gcloud("artifacts", "docker", "images", "describe", f"{IMAGE}:{args.tag}", f"--project={PROJECT}", "--format=value(image_summary.digest)")
@@ -139,7 +139,7 @@ def main():
         folder = folders[game["id"]]
         return folder and score(game, gcloud("storage", "cat", folder + "nhl-timeline.json"))
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(12) as pool:
         results = list(pool.map(result, games))
     for game, res in zip(games, results):
         if res is None:
