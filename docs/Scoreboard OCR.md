@@ -24,6 +24,17 @@ The worker image is defined in `scoreboard.Dockerfile`. Deploy it to `grounded-j
 
 The worker is deployed as `scoreboard-ocr` in `grounded-jetty-485516-r2/us-central1`; Eventarc trigger `scoreboard-ocr-upload` receives finalized uploads from the video bucket. The service is private, uses the dedicated `scoreboard-ocr` service account, and reads secret version `nhl-scoreboard-database-url:1`. Its bucket role allows object get/create/update only under `videos/` and `scoreboard/`. The trigger subscription has a 600-second acknowledgement deadline. The companion app integration is [PR #225](https://github.com/statsyukanalytics/statsyukreactv2/pull/225), on the isolated `codex/scoreboard-ocr` branch. The upload selector integration was merged in PR #225. The new film review interface is pending review in PR #227. The worker image is `us-central1-docker.pkg.dev/grounded-jetty-485516-r2/statsyuk/scoreboard-ocr:20261111-retry` (Cloud Build `d2a40afc-81cf-4f28-b8d3-4b653a2f0e26`). Results are created with generation preconditions so partial retries do not require object overwrite/delete permission. The source object's `nhltimeline` metadata points to the result; PR #227 adds its film review interface.
 
+## Changing the live scanner
+
+Every NHL replay scan runs on whatever image the `scoreboard-ocr` service in `statsyuk-external` points at. Commit first, build from the commit, and let the check do the switch:
+
+```
+gcloud builds submit --project=statsyuk-external --region=us-central1 --config=deploy/scoreboard-batch/build.yaml .
+python scripts/check_scanner_build.py worker-<build id> --switch
+```
+
+The check scans six known games on different scoreboards (about 15 minutes, into `scoreboard/test-runs/`, never a game's own result) and compares them with clock readings taken from the video by eye. If any game misreads, misses clocks or links too few plays, it says which and leaves the live scanner alone. When a new board breaks, add that game to `scripts/known_games.json` with the fix. `--live` scores the results already on the site.
+
 ## Provenance and checks
 
 The recognizer and model-fetch script come from ScoreSight commit `90b9d92be9afd45eeee916219973dab621d4f5ab`; its license is preserved in `SCORESIGHT-LICENSE`, and model license/notice are under `ocr_models/ppocr/`. The recognizer uses standard logging and configurable resource paths instead of desktop-app logging. The extraction script is ported from `nhl-tracking-data/scripts/ocr/extract_clock.py` and uses ScoreSight's CPU runtime rather than requiring CUDA.
