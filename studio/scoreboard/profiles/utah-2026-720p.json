@@ -1,0 +1,19 @@
+{
+  "name": "utah-2026-720p",
+  "width": 1280,
+  "height": 720,
+  "clock": [
+    69,
+    56,
+    64,
+    36
+  ],
+  "period": [
+    78,
+    100,
+    48,
+    25
+  ],
+  "sample_hz": 2,
+  "min_confidence": 0.9
+}
