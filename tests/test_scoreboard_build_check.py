@@ -35,6 +35,20 @@ class BuildCheckTests(unittest.TestCase):
         self.assertFalse(check.score(self.game, timeline([(100, 1, 765)]))[0])
         self.assertFalse(check.score(self.game, timeline([(100, 1, 765), (900, 1, 459), (2000, 2, 57)], linked=60))[0])
 
+    def test_a_short_scan_is_scored_on_clocks_alone(self):
+        right = {"clock": [[100, 1, 765], [900, 1, 459], [2000, 2, 57]]}
+        self.assertEqual(check.score_short(self.game, json.dumps(right)), (True, None, None, 3, []))
+        self.assertFalse(check.score_short(self.game, json.dumps({"clock": right["clock"][:1]}))[0])
+        self.assertFalse(check.score_short(self.game, json.dumps({"clock": [[100, 1, 765], [900, 1, 1059], [2000, 2, 57]]}))[0])
+
+    def test_a_short_scan_keeps_only_the_video_around_the_known_clocks(self):
+        spec = importlib.util.spec_from_file_location("short_scan", ROOT / "scripts/short_scan.py")
+        short = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(short)
+        segments = [(at, 6.0, f"{at}.ts") for at in range(0, 3000, 6)]
+        kept = [s[0] for s in short.keep(segments, [100.0, 900.0])]
+        self.assertEqual((kept[0], kept[-1], len(kept)), (84, 912, 12))
+
     def test_known_games_are_well_formed(self):
         games = json.loads((ROOT / "scripts/known_games.json").read_text())
         for game in games:

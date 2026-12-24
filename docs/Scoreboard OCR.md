@@ -33,7 +33,7 @@ gcloud builds submit --project=statsyuk-external --region=us-central1 --config=d
 python scripts/check_scanner_build.py worker-<build id> --switch
 ```
 
-The check scans twelve known games on different scoreboards (about 15 minutes, into `scoreboard/test-runs/`, never a game's own result) and compares them with clock readings taken from the video by eye. If any game misreads, misses clocks or links too few plays, it says which and leaves the live scanner alone. When a new board breaks, add that game to `scripts/known_games.json` with the fix. `--live` scores the results already on the site.
+The check scans twelve known games on different scoreboards into `scoreboard/test-runs/`, never a game's own result, and compares them with clock readings taken from the video by eye. If any game misreads or misses clocks, it says which and leaves the live scanner alone. By default it picks the clock box from the whole game but reads only 30 seconds around each known clock (about 10 minutes and $0.35). Add `--full` to scan whole games and count plays linked too (about 16 minutes and $3.40) when a change goes beyond how the box is picked or read. When a new board breaks, add that game to `scripts/known_games.json` with the fix. `--live` scores the results already on the site.
 
 ## Provenance and checks
 
