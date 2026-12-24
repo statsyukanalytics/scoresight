@@ -222,6 +222,25 @@ class DedicatedScoreboardTests(unittest.TestCase):
         dx, dy, has_c = track_jitter_offset(np.zeros((60, 120, 3), np.uint8), None)
         self.assertFalse(has_c)
 
+    def test_builtin_layout_beats_a_wide_box_that_reads_a_false_leading_one(self):
+        from studio.scoreboard.fast_layout import _prefer_builtin
+
+        def cluster(clock, seconds, builtin=False):
+            hits = [(clock, (620, 32, 48, 19), float(s), 1, 0.95, 0.0, i) for i, s in enumerate(seconds)]
+            return {"c_rep": clock, "p_rep": (620, 32, 48, 19), "hits": hits, "builtin": builtin}
+
+        probed = [(t, None) for t in (100.0, 500.0, 900.0, 1300.0)]
+        wide, tight = (602, 53, 76, 25), (612, 52, 58, 24)
+        # 12:45, 10:32, then 7:39 and 4:57 read as 17:39 and 14:57.
+        misread = cluster(wide, [765, 632, 1059, 897])
+        clusters = [misread, cluster(tight, [765, 632, 459, 297], builtin=True)]
+        self.assertEqual(_prefer_builtin(clusters, probed)["c_rep"], tight)
+        self.assertEqual([cl["c_rep"] for cl in clusters], [tight])
+        # A built-in box that cuts the 1 off 12:45 and 10:32 must not win.
+        right = cluster(wide, [765, 632, 459, 297])
+        clipped = cluster(tight, [165, 32, 459, 297], builtin=True)
+        self.assertEqual(_prefer_builtin([right, clipped], probed)["c_rep"], wide)
+
     def test_period_box_called_a_penalty_timer_still_pairs_with_the_clock(self):
         # Sportsnet's 1ST box under the clock, as the detector scored it on a real frame.
         clock, period = (304, 47, 61, 30), (314, 77, 50, 24)

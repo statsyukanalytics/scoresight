@@ -1,0 +1,19 @@
+{
+  "name": "nhlnetwork-box-2026-720p",
+  "width": 1280,
+  "height": 720,
+  "clock": [
+    905,
+    44,
+    62,
+    28
+  ],
+  "period": [
+    840,
+    42,
+    52,
+    32
+  ],
+  "sample_hz": 2,
+  "min_confidence": 0.9
+}

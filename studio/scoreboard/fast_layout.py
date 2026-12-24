@@ -480,8 +480,41 @@ def _profile_clusters(probed, ocr_reader, width, height, existing) -> list[dict]
             and len(cl["hits"]) >= len(hits)
             for cl in existing
         ):
-            found.append({"c_rep": c, "p_rep": p, "hits": hits, "penalty_flags": 0})
+            found.append({"c_rep": c, "p_rep": p, "hits": hits, "penalty_flags": 0, "builtin": True})
     return found
+
+
+def _clock_rises(cluster: dict, probed) -> int:
+    """How often the clock went up inside a period, which a real one never does."""
+    reads = sorted((probed[h[6]][0], h[3], h[2]) for h in cluster["hits"])
+    return sum(b[1] < a[1] or (b[1] == a[1] and b[2] > a[2]) for a, b in zip(reads, reads[1:]))
+
+
+def _prefer_builtin(clusters: list[dict], probed) -> dict:
+    """The top cluster, or the built-in layout on the same clock when that one reads it better.
+
+    A detected box can take in the edge beside the clock and read 7:44 as 17:44. Those wrong times
+    score higher, so a calibrated box replaces the detected ones instead of competing with them.
+    """
+    best = clusters[0]
+    same = [cl for cl in clusters if iou(cl["c_rep"], best["c_rep"]) >= 0.40]
+    builtin = max(
+        (cl for cl in same if cl.get("builtin")),
+        key=lambda cl: (len(cl["hits"]), -_clock_rises(cl, probed)),
+        default=None,
+    )
+    found = [cl for cl in same if not cl.get("builtin")]
+    if builtin is None or any(len(cl["hits"]) > len(builtin["hits"]) for cl in found):
+        return best
+    for cl in found:
+        rises, builtin_rises = _clock_rises(cl, probed), _clock_rises(builtin, probed)
+        times = {h[6]: (h[2], h[3]) for h in cl["hits"]}
+        shared = [times[h[6]] == (h[2], h[3]) for h in builtin["hits"] if h[6] in times]
+        agree = 2 * sum(shared) >= len(shared)
+        if builtin_rises > rises or (builtin_rises == rises and not agree):
+            return best
+    clusters[:] = [builtin] + [cl for cl in clusters if not any(cl is other for other in same)]
+    return builtin
 
 
 def discover_layout_from_frames(
@@ -685,7 +718,7 @@ def discover_layout_from_frames(
         )
 
     clusters.sort(key=cluster_score, reverse=True)
-    best = clusters[0]
+    best = _prefer_builtin(clusters, probed)
     if cluster_score(best) <= 0:
         return None
 
@@ -701,6 +734,8 @@ def discover_layout_from_frames(
         for c_pad in ((0, 0), (2, 1))
         for p_pad in ((0, 1), (2, 2), (2, 3))
     ]
+    if best.get("builtin"):
+        margin_grid = [((0, 0), (0, 0))]
     for c_pad, p_pad in margin_grid:
         cand_c = _pad_rect(c_box, c_pad[0], c_pad[1], width, height)
         cand_p = _pad_rect(p_box, p_pad[0], p_pad[1], width, height)
